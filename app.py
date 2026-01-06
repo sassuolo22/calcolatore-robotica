@@ -6,15 +6,40 @@ st.set_page_config(page_title="Robotics Calc", page_icon="🤖", layout="wide")
 
 # --- FUNZIONI DI UTILITÀ ---
 
+def parse_expr(text_input):
+    """
+    Funzione intelligente per interpretare l'input dell'utente.
+    1. Gestisce numeri vuoti.
+    2. Sostituisce la virgola con il punto (0,5 -> 0.5).
+    3. Converte i decimali in frazioni esatte (0.5 -> 1/2) per aiutare la semplificazione.
+    """
+    if not text_input or not text_input.strip():
+        return sp.Integer(0)
+    
+    # Sostituzione virgola -> punto per standard internazionale
+    text_clean = text_input.replace(",", ".")
+    
+    try:
+        # Prima convertiamo in espressione simbolica
+        expr = sp.sympify(text_clean)
+        
+        # Poi proviamo a convertirlo in numero esatto (frazione)
+        # nsimplify converte 0.5 in 1/2, 3.14159 in pi, etc.
+        # Questo aiuta enormemente trigsimp a funzionare meglio.
+        expr = sp.nsimplify(expr, tolerance=1e-10, rational=True)
+        
+        return expr
+    except Exception:
+        # Se fallisce (es. sintassi errata), ritorna l'errore originale di sympify
+        return sp.sympify(text_clean)
+
 def clean_latex(expr):
     """
     Converte l'espressione in LaTeX e applica le sostituzioni per la notazione robotica compatta.
     """
-    # Prima convertiamo in stringa LaTeX
     lat = sp.latex(expr)
     
     # Sostituzioni per renderlo compatto (S/C)
-    # Sostituiamo sia le versioni standard che operatorname
     lat = lat.replace(r"\sin", "S").replace(r"\cos", "C")
     lat = lat.replace(r"\operatorname{sin}", "S").replace(r"\operatorname{cos}", "C")
     lat = lat.replace(r"\operatorname{S}", "S").replace(r"\operatorname{C}", "C")
@@ -43,8 +68,8 @@ def get_symbolic_matrix(rows, cols, key_prefix, default_identity=True):
                     key=f"{key_prefix}_{r}_{c}", 
                     label_visibility="collapsed"
                 )
-                if not val.strip(): val = "0"
-                row_vals.append(sp.sympify(val))
+                # Usiamo la nuova funzione di parsing
+                row_vals.append(parse_expr(val))
         matrix_vals.append(row_vals)
     return sp.Matrix(matrix_vals)
 
@@ -62,10 +87,10 @@ with st.sidebar:
     
     st.divider()
     st.markdown("**Guida Sintassi:**")
-    st.markdown("- Usa `t1` per $\\theta_1$")
-    st.markdown("- Usa `pi` per $\\pi$")
-    st.markdown("- **Output:** S = Seno, C = Coseno")
-    st.markdown("- **Raccolgimento:** Il software prova a raggruppare i termini come $C(t_1+t_2)$")
+    st.markdown("- Numeri decimali: **OK** (es. `0,5` o `0.5`)")
+    st.markdown("- Variabili: Usa `t1` per $\\theta_1$, `d1`, `a1`")
+    st.markdown("- Costanti: Usa `pi` per $\\pi$")
+    st.markdown("- Output: **S** = Seno, **C** = Coseno")
 
 # --- MODALITÀ 1: CINEMATICA DENAVIT-HARTENBERG ---
 if mode == "Cinematica DH (Robot)":
@@ -122,11 +147,11 @@ if mode == "Cinematica DH (Robot)":
             T_totale = sp.eye(4)
             
             for p in dh_params:
-                # Parsing
-                d = sp.sympify(p['d'])
-                theta = sp.sympify(p['theta'])
-                a = sp.sympify(p['a'])
-                alpha = sp.sympify(p['alpha'])
+                # Parsing intelligente (gestisce virgole e frazioni)
+                d = parse_expr(p['d'])
+                theta = parse_expr(p['theta'])
+                a = parse_expr(p['a'])
+                alpha = parse_expr(p['alpha'])
                 
                 # Trigonometria
                 c_theta = sp.cos(theta)
@@ -143,24 +168,23 @@ if mode == "Cinematica DH (Robot)":
                 ])
                 T_totale = T_totale * H
             
-            # Utilizziamo trigsimp invece di simplify per forzare il raccoglimento (C1*C2 - S1*S2 -> C(1+2))
-            st.caption("Calcolo e semplificazione trigonometrica in corso...")
+            # Semplificazione trigonometrica
+            st.caption("Semplificazione in corso...")
             T_final = sp.trigsimp(T_totale)
             
             st.success("Matrice di Trasformazione Complessiva:")
             st.latex(clean_latex(T_final))
             
             if use_vector:
-                # Vettore omogeneo 4x1
-                V_in = sp.Matrix([[sp.sympify(v)] for v in vector_vals] + [[1]])
+                # Parsing anche per il vettore
+                V_in = sp.Matrix([[parse_expr(v)] for v in vector_vals] + [[1]])
                 V_out = sp.trigsimp(T_final * V_in)
                 
                 st.info("Vettore Trasformato (Coordinate Omogenee rispetto alla Base):")
-                # Mostriamo tutto il vettore (non più tagliato [0:3])
                 st.latex(r"\begin{bmatrix} x \\ y \\ z \\ 1 \end{bmatrix} = " + clean_latex(V_out))
                 
         except Exception as e:
-            st.error(f"Errore: {e}")
+            st.error(f"Errore nel calcolo. Verifica di non aver lasciato simboli strani. Dettaglio: {e}")
 
 # --- MODALITÀ 2: MOLTIPLICAZIONE MATRICI GENERICHE ---
 else:
@@ -185,7 +209,7 @@ else:
                 Result = Result * M
                 expr_str += f"M_{{{i+1}}} \\cdot "
             
-            expr_str = expr_str[:-7] # rimuove ultimo puntino
+            expr_str = expr_str[:-7]
             
             st.markdown("### Risultato:")
             st.latex(f"{expr_str} = ")
